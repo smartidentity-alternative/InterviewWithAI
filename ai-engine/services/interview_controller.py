@@ -58,10 +58,7 @@ def evaluate_interview_answer(
         )
     elif answer_type == "voice":
 
-        return evaluate_voice_interview(
-        answer,
-        role
-        )
+        return evaluate_voice_interview( answer,role )
 
     else:
         raise ValueError(

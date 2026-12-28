@@ -1,12 +1,40 @@
 
 import { useState, useEffect, useRef } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  BarChart3,
+  Bot,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Eye,
+  FileUp,
+  Mic,
+  MicOff,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import "../Dashboard.css";
+import { ActivityChart, EvaluationView } from "./ui";
+import { formatDate, formatTime } from "../utils/format";
 
 const API_URL = "http://localhost:5000/api/interview";
-const HISTORY_URL = "http://localhost:5000/api/interviews";
+const VOICE_API_URL = "http://localhost:5000/api/voice-interviews";
 const VOICE_URL = "ws://localhost:5000/api/voice-interview";
 
-function VoiceInterview({ onBack, authToken, onRefresh }) {
+function VoiceInterview({
+  onBack,
+  authToken,
+  onRefresh,
+  interviews = [],
+  loadingHistory = false,
+  loadingDetails = false,
+  onOpenReport,
+}) {
   const [role, setRole] = useState("Python Developer");
   const [experience, setExperience] = useState("Fresher");
   const [difficulty, setDifficulty] = useState("Easy");
@@ -50,30 +78,29 @@ const addTranscript = (speaker, text) => {
 
   const cleanText = text.trim();
 
-  setTranscript(prev => {
-    const updated = [...prev];
-    const lastIndex = updated.length - 1;
+  // Update ref immediately
+  const updated = [...transcriptRef.current];
+  const lastIndex = updated.length - 1;
 
-    if (
-      lastIndex >= 0 &&
-      updated[lastIndex].speaker === speaker
-    ) {
-      updated[lastIndex] = {
-        ...updated[lastIndex],
-        text: updated[lastIndex].text + " " + cleanText
-      };
-    } else {
-      updated.push({
-        speaker,
-        text: cleanText,
-        createdAt: new Date().toISOString()
-      });
-    }
+  if (
+    lastIndex >= 0 &&
+    updated[lastIndex].speaker === speaker
+  ) {
+    updated[lastIndex] = {
+      ...updated[lastIndex],
+      text: updated[lastIndex].text + " " + cleanText
+    };
+  } else {
+    updated.push({
+      speaker,
+      text: cleanText,
+      createdAt: new Date().toISOString()
+    });
+  }
 
-    transcriptRef.current = updated;
-    return updated;
-  });
-  };
+  transcriptRef.current = updated;
+  setTranscript(updated);
+};
 
   const cleanupVoice = () => {
     if (processorRef.current) {
@@ -311,7 +338,7 @@ const addTranscript = (speaker, text) => {
 
     try {
       // Create MongoDB interview session
-      const sessionResponse = await fetch(HISTORY_URL, {
+      const sessionResponse = await fetch(VOICE_API_URL, {
         method: "POST",
         headers: {
           ...headers,
@@ -439,7 +466,10 @@ const finishInterview = async () => {
     setError("Interview session not found.");
     return;
   }
-
+ console.log(
+  "FINAL TRANSCRIPT DATA:",
+  JSON.stringify(transcriptRef.current, null, 2)
+);
   cleanupVoice();
   setError("");
   setMessage("Saving conversation and generating final evaluation...");
@@ -447,9 +477,9 @@ const finishInterview = async () => {
   try {
     // Step 1: Save transcript
     const saveResponse = await fetch(
-      `${HISTORY_URL}/${interviewId}/conversation`,
-      {
-        method: "POST",
+     `${VOICE_API_URL}/${interviewId}/conversation`,
+       {
+      method: "PATCH",
         headers: {
           ...headers,
           "Content-Type": "application/json"
@@ -476,16 +506,16 @@ const finishInterview = async () => {
     }
 
     // Step 2: Generate final evaluation and complete interview
-    const response = await fetch(
-      `${HISTORY_URL}/${interviewId}/complete`,
-      {
-        method: "PATCH",
-        headers: {
-          ...headers,
-          "Content-Type": "application/json"
-        }
-      }
-    );
+ const response = await fetch(
+  `${VOICE_API_URL}/${interviewId}/complete`,
+  {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${authToken}`,
+      "Content-Type": "application/json",
+    },
+  }
+  );
 
     const responseText = await response.text();
     console.log("Completion API status:", response.status);
@@ -519,178 +549,456 @@ const finishInterview = async () => {
 };
 
 
+  const [tab, setTab] = useState("new");
+  const [expandedId, setExpandedId] = useState(null);
+
+  const voiceInterviews = interviews.filter((item) => item.interviewType === "voice");
+  const completedVoice = voiceInterviews.filter((item) => item.status === "completed").length;
+  const inProgressVoice = voiceInterviews.length - completedVoice;
+  const completionRate = voiceInterviews.length
+    ? Math.round((completedVoice / voiceInterviews.length) * 100)
+    : 0;
+  const lastSession = voiceInterviews.reduce((latest, item) => {
+    const time = new Date(item.startedAt || item.createdAt).getTime();
+    return Number.isNaN(time) ? latest : Math.max(latest, time);
+  }, 0);
+
+  const connectionState = connected ? "live" : connecting ? "connecting" : "offline";
+  const connectionLabel = connected ? "Connected" : connecting ? "Connecting" : "Offline";
+  const waveTone = speaking ? "ai" : listening ? "user" : "idle";
+  const showTranscript = connected || transcript.length > 0;
+
+  const stats = [
+    { label: "Total voice interviews", value: voiceInterviews.length },
+    { label: "Completed", value: completedVoice },
+    { label: "In progress", value: inProgressVoice },
+    { label: "Completion rate", value: `${completionRate}%` },
+  ];
+
   return (
-    <main className="voice-page">
-      <button className="back-button" onClick={onBack}>
-        ← Back to Dashboard
+    <div className="page voice-page">
+      <button type="button" className="btn btn-ghost btn-sm back-button" onClick={onBack}>
+        <ArrowLeft size={15} /> Back to dashboard
       </button>
 
-      <section className="voice-coming-card voice-workspace">
-        <div className="voice-large-icon">🎙</div>
+      <header className="page-header fade-up">
+        <div>
+          <span className="eyebrow">Real-time AI conversation</span>
+          <h1>Voice Interview</h1>
+          <p>Talk naturally with your AI interviewer. It listens, responds and asks relevant follow-up questions.</p>
+        </div>
 
-        <span className="dashboard-label">
-          REAL-TIME AI CONVERSATION
-        </span>
+        <div className="segmented" role="tablist" aria-label="Voice interview sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "new"}
+            className={tab === "new" ? "active" : ""}
+            onClick={() => setTab("new")}
+          >
+            <Mic size={15} /> New interview
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "history"}
+            className={tab === "history" ? "active" : ""}
+            onClick={() => setTab("history")}
+          >
+            <BarChart3 size={15} /> History & analytics
+          </button>
+        </div>
+      </header>
 
-        <h1>AI Voice Interview</h1>
+      {error && (
+        <div className="alert alert-error" role="alert">
+          <AlertCircle size={18} className="alert-icon" />
+          <span>{error}</span>
+          <button type="button" className="alert-dismiss" onClick={() => setError("")} aria-label="Dismiss">
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
-        <p>
-          Talk naturally with your AI interviewer.
-          It listens, understands and asks relevant follow-up questions.
-        </p>
+      {message && !error && (
+        <div className="alert alert-info" role="status">
+          <CheckCircle2 size={18} className="alert-icon" />
+          <span>{message}</span>
+        </div>
+      )}
 
-        {error && <div className="error-message">{error}</div>}
-        {message && <p className="resume-success">{message}</p>}
+      {tab === "new" && (
+        <>
+          {!resumeAnalysis && (
+            <section className="card setup-panel voice-setup">
+              <div className="panel-title">
+                <span className="step-badge">01</span>
+                <div>
+                  <h2>Configure your interview</h2>
+                  <p>Share your resume so the interviewer can ask about your real experience.</p>
+                </div>
+              </div>
 
-        {!resumeAnalysis && (
-          <div className="voice-setup">
-            <h2>Configure Your Interview</h2>
-
-            <div className="form-grid">
-              <label>
-                Job Role
-                <input
-                  value={role}
-                  onChange={e => setRole(e.target.value)}
-                />
-              </label>
-
-              <label>
-                Experience
-                <select
-                  value={experience}
-                  onChange={e => setExperience(e.target.value)}
-                >
-                  <option>Fresher</option>
-                  <option>0-1 Years</option>
-                  <option>1-3 Years</option>
-                  <option>3-5 Years</option>
-                  <option>5+ Years</option>
-                </select>
-              </label>
-
-              <label>
-                Difficulty
-                <select
-                  value={difficulty}
-                  onChange={e => setDifficulty(e.target.value)}
-                >
-                  <option>Easy</option>
-                  <option>Medium</option>
-                  <option>Hard</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="voice-file-label">
-              Upload Resume (PDF / DOCX)
-              <input
-                type="file"
-                accept=".pdf,.docx"
-                onChange={e =>
-                  setResumeFile(e.target.files?.[0] || null)
-                }
-              />
-            </label>
-
-            {resumeFile && <p>Selected: {resumeFile.name}</p>}
-
-            <button
-              className="mode-button classic-button"
-              onClick={analyzeResume}
-              disabled={!resumeFile || loadingResume}
-            >
-              {loadingResume ? "Analyzing..." : "Analyze Resume"}
-            </button>
-          </div>
-        )}
-
-        {resumeAnalysis && (
-          <div className="voice-interview-workspace">
-            <div className="voice-ready-status">
-              <span className="status-dot"></span>
-              Resume analyzed
-            </div>
-
-            {!connected && (
-              <button
-                className="mode-button classic-button"
-                onClick={startInterview}
-                disabled={connecting}
-              >
-                {connecting ? "Connecting..." : "Start Voice Interview →"}
-              </button>
-            )}
-
-            {connected && (
-              <>
-                <div className="voice-microphone-panel">
-                  <div className={`voice-mic-circle ${listening ? "listening" : ""}`}>
-                    {speaking ? "🔊" : "🎤"}
+              <div className="form-stack">
+                <div className="form-row three">
+                  <div className="field">
+                    <label className="field-label" htmlFor="voice-role">Job role</label>
+                    <input
+                      id="voice-role"
+                      className="field-input"
+                      value={role}
+                      onChange={e => setRole(e.target.value)}
+                    />
                   </div>
 
-                  <h2>
-                    {speaking
-                      ? "AI Interviewer is speaking..."
-                      : listening
-                        ? "Listening to your answer..."
-                        : "Connecting microphone..."}
-                  </h2>
+                  <div className="field">
+                    <label className="field-label" htmlFor="voice-experience">Experience</label>
+                    <select
+                      id="voice-experience"
+                      className="field-input"
+                      value={experience}
+                      onChange={e => setExperience(e.target.value)}
+                    >
+                      <option>Fresher</option>
+                      <option>0-1 Years</option>
+                      <option>1-3 Years</option>
+                      <option>3-5 Years</option>
+                      <option>5+ Years</option>
+                    </select>
+                  </div>
 
-                  <p>
-                    Speak naturally. You can interrupt the AI
-                    and ask questions at any time.
-                  </p>
+                  <div className="field">
+                    <label className="field-label" htmlFor="voice-difficulty">Difficulty</label>
+                    <select
+                      id="voice-difficulty"
+                      className="field-input"
+                      value={difficulty}
+                      onChange={e => setDifficulty(e.target.value)}
+                    >
+                      <option>Easy</option>
+                      <option>Medium</option>
+                      <option>Hard</option>
+                    </select>
+                  </div>
                 </div>
 
-                <div className="voice-question-panel">
-                  <span className="dashboard-label">
-                    LIVE CONVERSATION
-                  </span>
+                <div className="field">
+                  <span className="field-label">Resume (PDF or DOCX, up to 5 MB)</span>
+                  <label className={`dropzone ${resumeFile ? "has-file" : ""}`}>
+                    <input
+                      type="file"
+                      accept=".pdf,.docx"
+                      className="visually-hidden"
+                      onChange={e => setResumeFile(e.target.files?.[0] || null)}
+                    />
+                    <span className="dropzone-icon"><FileUp size={22} /></span>
+                    <strong>{resumeFile ? resumeFile.name : "Choose your resume"}</strong>
+                    <span>{resumeFile ? "Click to choose a different file" : "PDF or DOCX"}</span>
+                  </label>
+                </div>
 
-                  <div style={{
-                    maxHeight: "400px",
-                    overflowY: "auto",
-                    textAlign: "left",
-                    marginTop: "15px"
-                  }}>
-                    {transcript.map((item, index) => (
-                      <div key={index} style={{ marginBottom: "16px" }}>
-                        <strong>{item.speaker}</strong>
-                        <p>{item.text}</p>
-                        <small>{item.time}</small>
-                      </div>
-                    ))}
+                <div className="button-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={analyzeResume}
+                    disabled={!resumeFile || loadingResume}
+                  >
+                    {loadingResume ? <><span className="spinner" aria-hidden="true" /> Analyzing…</> : "Analyze resume"}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
 
-                    {transcript.length === 0 && (
-                      <p>Waiting for the interviewer...</p>
+          {resumeAnalysis && (
+            <div className="voice-layout">
+              {!connected && !transcript.length && (
+                <section className="card voice-ready">
+                  <span className="voice-ready-icon"><Bot size={30} /></span>
+                  <h2>Your interviewer is ready</h2>
+                  <p>
+                    Your resume is analyzed for <strong>{role}</strong> · {experience} · {difficulty}.
+                    Allow microphone access when prompted to begin.
+                  </p>
+
+                  <div className="voice-ready-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-lg"
+                      onClick={startInterview}
+                      disabled={connecting}
+                    >
+                      {connecting ? <><span className="spinner" aria-hidden="true" /> Connecting…</> : <>Start voice interview <ArrowRight size={18} /></>}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={connecting}
+                      onClick={() => {
+                        setResumeAnalysis(null);
+                        setResumeFile(null);
+                        setMessage("");
+                      }}
+                    >
+                      <RefreshCw size={15} /> Use a different resume
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {showTranscript && (
+                <section className="card live-session">
+                  <div className="live-stage">
+                    <div className="live-status-row">
+                      <span className={`conn-pill ${connectionState}`}>
+                        <span className="status-dot" /> {connectionLabel}
+                      </span>
+                      <span className={`mic-pill ${listening ? "on" : ""}`}>
+                        {listening ? <Mic size={14} /> : <MicOff size={14} />}
+                        {listening ? "Mic on" : connected ? "Mic starting" : "Mic off"}
+                      </span>
+                    </div>
+
+                    <div className={`ai-avatar ${speaking ? "speaking" : ""}`} aria-hidden="true">
+                      <span className="avatar-ring" />
+                      <Bot size={36} />
+                    </div>
+
+                    <h2 className="live-title">
+                      {connected
+                        ? speaking
+                          ? "AI interviewer is speaking"
+                          : listening
+                            ? "Listening to your answer"
+                            : "Connecting microphone"
+                        : "Interview ended"}
+                    </h2>
+
+                    <div className={`waveform ${waveTone}`} aria-hidden="true">
+                      {Array.from({ length: 32 }, (_, index) => (
+                        <span key={index} style={{ animationDelay: `${(index % 8) * 0.09}s` }} />
+                      ))}
+                    </div>
+
+                    <p className="live-hint">
+                      {connected
+                        ? "Speak naturally. You can interrupt the AI and ask questions at any time."
+                        : "The conversation has been saved for your report."}
+                    </p>
+
+                    {connected && (
+                      <button type="button" className="btn btn-danger btn-block" onClick={finishInterview}>
+                        End interview
+                      </button>
                     )}
                   </div>
-                </div>
 
-              <button
-                className="mode-button voice-button"
-                onClick={finishInterview}
-              >
-                Finish Interview
-              </button>
+                  <div className="live-transcript">
+                    <div className="transcript-head">
+                      <h3>Conversation</h3>
+                      <span className="badge badge-neutral">{transcript.length} messages</span>
+                    </div>
+
+                    <div className="transcript transcript-scroll" aria-live="polite">
+                      {transcript.length === 0 ? (
+                        <p className="muted">Waiting for the interviewer…</p>
+                      ) : (
+                        transcript.map((item, index) => {
+                          const isCandidate = item.speaker === "You";
+
+                          return (
+                            <div className={`bubble-row ${isCandidate ? "candidate" : "ai"}`} key={index}>
+                              <div className="bubble">
+                                <span className="bubble-speaker">
+                                  {item.speaker}
+                                  {item.createdAt && <time>{formatTime(item.createdAt)}</time>}
+                                </span>
+                                <p>{item.text}</p>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
 
               {evaluation && (
-                <div className="voice-evaluation-panel">
-                  <h2>Final Interview Evaluation</h2>
-                  <pre>
-                    {typeof evaluation === "string"
-                      ? evaluation
-                      : JSON.stringify(evaluation, null, 2)}
-                  </pre>
-                </div>
+                <section className="card report-block-card">
+                  <div className="panel-title">
+                    <span className="result-icon"><Check size={18} /></span>
+                    <div>
+                      <h2>Final interview evaluation</h2>
+                      <p>Your overall feedback from this session.</p>
+                    </div>
+                  </div>
+                  <EvaluationView value={evaluation} />
+                </section>
               )}
-              </>
-            )}
+            </div>
+          )}
+        </>
+      )}
+
+      {tab === "history" && (
+        <>
+          <section className="stats-grid">
+            {stats.map((stat) => (
+              <div className="card stat-card" key={stat.label}>
+                <div>
+                  <p>{stat.label}</p>
+                  <strong>{loadingHistory ? "—" : stat.value}</strong>
+                </div>
+              </div>
+            ))}
+            <div className="card stat-card">
+              <div>
+                <p>Last session</p>
+                <strong className="stat-small">
+                  {loadingHistory || !lastSession ? "—" : new Date(lastSession).toLocaleDateString()}
+                </strong>
+              </div>
+            </div>
+          </section>
+
+          <div className="dashboard-grid">
+            <ActivityChart items={voiceInterviews} title="Voice sessions over time" />
+
+            <div className="card analytics-card">
+              <h3>Performance overview</h3>
+              <p>Breakdown of your voice sessions by status.</p>
+
+              <div className="progress-stack">
+                <div>
+                  <div className="progress-label">
+                    <span>Completed</span><strong>{completedVoice}</strong>
+                  </div>
+                  <div className="progress-track">
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${voiceInterviews.length ? (completedVoice / voiceInterviews.length) * 100 : 0}%` }}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="progress-label">
+                    <span>In progress</span><strong>{inProgressVoice}</strong>
+                  </div>
+                  <div className="progress-track warm">
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${voiceInterviews.length ? (inProgressVoice / voiceInterviews.length) * 100 : 0}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button type="button" className="btn btn-primary btn-block analytics-cta" onClick={() => setTab("new")}>
+                <Mic size={16} /> Start new voice interview
+              </button>
+            </div>
           </div>
-        )}
-      </section>
-    </main>
+
+          <section className="section">
+            <div className="section-head">
+              <div>
+                <span className="eyebrow">Interview history</span>
+                <h2>Voice sessions</h2>
+                <p>Open a report to review the full transcript and evaluation.</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={onRefresh}
+                disabled={loadingHistory}
+              >
+                <RefreshCw size={15} className={loadingHistory ? "spin" : ""} />
+                {loadingHistory ? "Loading" : "Refresh"}
+              </button>
+            </div>
+
+            {loadingHistory ? (
+              <div className="card empty-state">
+                <span className="spinner spinner-lg" aria-hidden="true" />
+                <p>Loading voice interviews…</p>
+              </div>
+            ) : voiceInterviews.length === 0 ? (
+              <div className="card empty-state">
+                <span className="empty-state-icon"><Mic size={22} /></span>
+                <h3>No voice interviews yet</h3>
+                <p>Start a conversation with your AI interviewer to build your history.</p>
+                <button type="button" className="btn btn-primary" onClick={() => setTab("new")}>
+                  Start voice interview
+                </button>
+              </div>
+            ) : (
+              <ul className="voice-history">
+                {voiceInterviews.map((item) => {
+                  const isExpanded = expandedId === item.interviewId;
+                  const isCompleted = item.status === "completed";
+
+                  return (
+                    <li className="card voice-history-item" key={item.interviewId}>
+                      <div className="voice-history-row">
+                        <span className="activity-icon voice"><Mic size={16} /></span>
+
+                        <div className="activity-info">
+                          <h4>{item.role}</h4>
+                          <p>{item.experience} · {item.difficulty}</p>
+                          <small>
+                            <Clock size={12} /> {formatDate(item.startedAt)}
+                          </small>
+                        </div>
+
+                        <span className={`badge ${isCompleted ? "badge-success" : "badge-warning"}`}>
+                          {item.status}
+                        </span>
+
+                        <div className="voice-history-actions">
+                          {isCompleted && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => setExpandedId(isExpanded ? null : item.interviewId)}
+                              aria-expanded={isExpanded}
+                            >
+                              {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                              {isExpanded ? "Hide" : "Quick view"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => onOpenReport?.(item.interviewId)}
+                            disabled={loadingDetails}
+                          >
+                            <Eye size={15} /> View report
+                          </button>
+                        </div>
+                      </div>
+
+                      {isCompleted && isExpanded && (
+                        <div className="inline-report">
+                          <h4>Final interview evaluation</h4>
+                          {item.finalEvaluation ? (
+                            <EvaluationView value={item.finalEvaluation} />
+                          ) : (
+                            <p className="muted">Evaluation report is not available for this interview.</p>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -1,3 +1,4 @@
+import "dotenv/config";
 import bcrypt from "bcryptjs";
 import User from "./models/Users.js";
 import axios from "axios";
@@ -11,17 +12,15 @@ import dns from "node:dns";
 import jwt from "jsonwebtoken";
 import authMiddleware from "./middleware/authMiddleware.js";
 import Interview from "./models/Interview.js";
+import voiceInterviewRoutes from "./routes/voiceInterviewRoutes.js";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
 
-
 dotenv.config();
 
 const app = express();
-
 const server = createServer(app);
-
 const wss = new WebSocketServer({
   noServer: true
 });
@@ -193,6 +192,9 @@ app.use(cors({
 }));
 
 app.use(express.json());
+
+// Voice Interview has its own model, controller and API namespace.
+app.use("/api/voice-interviews", voiceInterviewRoutes);
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL;
 

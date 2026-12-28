@@ -1,8 +1,14 @@
 import { useState, useEffect, useRef } from "react";
+import { AlertCircle, Menu, X } from "lucide-react";
 import "./App.css";
+import "./Dashboard.css";
 import Auth from "./components/Auth";
+import Landing from "./components/Landing";
+import Sidebar, { Brand } from "./components/Sidebar";
 import HomeDashboard from "./components/HomeDashboard";
 import VoiceInterview from "./components/VoiceInterview";
+import ClassicInterview from "./components/ClassicInterview";
+import ReportPanel from "./components/ReportPanel";
 
 const API_URL = "http://localhost:5000/api/interview";
 
@@ -427,7 +433,20 @@ const fetchInterviewHistory = async () => {
       );
     }
 
-    setInterviews(data.interviews || []);
+    const voiceResponse = await fetch(
+      "http://localhost:5000/api/voice-interviews",
+      { headers: { Authorization: `Bearer ${authToken}` } }
+    );
+    const voiceData = await voiceResponse.json();
+    if (!voiceResponse.ok) {
+      throw new Error(voiceData.message || "Unable to fetch voice interview history.");
+    }
+
+    const combinedHistory = [
+      ...(data.interviews || []),
+      ...(voiceData.interviews || [])
+    ].sort((a, b) => new Date(b.createdAt || b.startedAt) - new Date(a.createdAt || a.startedAt));
+    setInterviews(combinedHistory);
 
   } catch (err) {
     setError(err.message || "Unable to fetch interview history.");
@@ -443,13 +462,18 @@ const fetchInterviewDetails = async (interviewId) => {
   setError("");
 
   try {
+    const selectedSummary = interviews.find(
+      item => String(item.interviewId) === String(interviewId)
+    );
+    const isVoiceInterview = selectedSummary?.interviewType === "voice";
+    const detailsBase = isVoiceInterview
+      ? "http://localhost:5000/api/voice-interviews"
+      : "http://localhost:5000/api/interviews";
     const response = await fetch(
-      `http://localhost:5000/api/interviews/${interviewId}`,
+      `${detailsBase}/${interviewId}`,
       {
         method: "GET",
-        headers: {
-          Authorization: `Bearer ${authToken}`
-        }
+        headers: { Authorization: `Bearer ${authToken}` }
       }
     );
 
@@ -574,434 +598,141 @@ useEffect(() => {
 }, []);
 
 
+  // UI-only state (layout and navigation). No API behaviour depends on these.
+  const [showAuth, setShowAuth] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+
+  const navigate = (view) => {
+    setCurrentView(view);
+    setNavOpen(false);
+  };
+
+  const classicState = {
+    role, setRole,
+    experience, setExperience,
+    difficulty, setDifficulty,
+    resumeFile,
+    resumeAnalysis,
+    resumeStatus,
+    loadingResume,
+    handleFileChange,
+    handleResumeUpload,
+    loadingQuestion,
+    generateQuestion,
+    question,
+    answerType, setAnswerType,
+    language, setLanguage,
+    answer, setAnswer,
+    evaluation,
+    loadingEvaluation,
+    evaluateAnswer,
+    nextQuestion,
+    finishInterview,
+    interviewId,
+    startListening,
+    stopListening,
+    isListening,
+    voiceSupport,
+    classicInterviews,
+    loadingHistory,
+    fetchInterviewHistory,
+    loadingDetails,
+    fetchInterviewDetails,
+  };
+
   if (authChecking) {
-    return <p>Verifying session...</p>;
+    return (
+      <div className="boot-screen">
+        <span className="spinner spinner-lg" aria-hidden="true" />
+        <p>Verifying your session…</p>
+      </div>
+    );
   }
 
   if (!authToken || !currentUser) {
-    return <Auth onLogin={handleLogin} />;
+    return showAuth
+      ? <Auth onLogin={handleLogin} onBack={() => setShowAuth(false)} />
+      : <Landing onGetStarted={() => setShowAuth(true)} />;
   }
 
-  {currentView !== "home" && (
-  <button
-    className="secondary-button"
-    onClick={() => setCurrentView("home")}
-  >
-    Dashboard
-  </button>
-  )}
-
-
   return (
-    <div className="app">
-      <header className="navbar">
-        <div className="brand">
-          <div className="brand-icon">IA</div>
-          <span>InterviewArena <strong>AI</strong></span>
-        </div>
+    <div className="app-shell">
+      <Sidebar
+        currentView={currentView}
+        onNavigate={navigate}
+        currentUser={currentUser}
+        onLogout={handleLogout}
+        isOpen={navOpen}
+        onClose={() => setNavOpen(false)}
+      />
 
-        <div className="nav-actions">
-          <span className="nav-status">
-            <span className="status-dot"></span>
-            AI Engine
-          </span>
+      {navOpen && (
+        <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
+      )}
 
-          <span className="user-name">
-            {currentUser?.name}
-          </span>
-
-          <button onClick={handleLogout} className="logout-button">
-            Logout
+      <div className="app-main">
+        <header className="mobile-topbar">
+          <Brand />
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setNavOpen(true)}
+            aria-label="Open navigation"
+          >
+            <Menu size={20} />
           </button>
-        </div>
-      </header>
+        </header>
 
-                {currentView === "home" && (
+        <main className="app-content">
+          {error && currentView !== "voice" && (
+            <div className="alert alert-error app-alert" role="alert">
+              <AlertCircle size={18} className="alert-icon" />
+              <span>{error}</span>
+              <button
+                type="button"
+                className="alert-dismiss"
+                onClick={() => setError("")}
+                aria-label="Dismiss"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+
+          {currentView === "home" && (
             <HomeDashboard
               currentUser={currentUser}
               interviews={interviews}
               loadingHistory={loadingHistory}
               onRefresh={fetchInterviewHistory}
-              onOpenClassic={() => setCurrentView("classic")}
-              onOpenVoice={() => setCurrentView("voice")}
+              onOpenClassic={() => navigate("classic")}
+              onOpenVoice={() => navigate("voice")}
             />
           )}
 
-              {currentView === "voice" && (
-                <VoiceInterview
-                  authToken={authToken}
-                  onBack={() => setCurrentView("home")}
-                  onRefresh={fetchInterviewHistory}
-                />
-              )}
+          {currentView === "voice" && (
+            <VoiceInterview
+              authToken={authToken}
+              onBack={() => navigate("home")}
+              onRefresh={fetchInterviewHistory}
+              interviews={interviews}
+              loadingHistory={loadingHistory}
+              loadingDetails={loadingDetails}
+              onOpenReport={fetchInterviewDetails}
+            />
+          )}
 
           {currentView === "classic" && (
-            <main className="container">
-          <section className="hero-section">
-          <span className="eyebrow">AI POWERED INTERVIEW PLATFORM</span>
-          
-          <h1>
-            Practice smarter.<br />
-            <span>Interview better.</span>
-          </h1>
-
-          <p>
-            Prepare for real-world interviews with AI-generated questions
-            and personalized feedback.
-          </p>
-        </section>
-
-        <section className="history-section">
-          <div className="section-heading">
-            <div>
-              <span className="step-label">YOUR ACTIVITY</span>
-              <h2>Interview History</h2>
-              <p>Track your previous interview sessions.</p>
-            </div>
-
-            <button
-              className="secondary-button"
-              onClick={fetchInterviewHistory}
-              disabled={loadingHistory}
-            >
-              {loadingHistory ? "Loading..." : "Refresh"}
-            </button>
-          </div>
-
-          {loadingHistory ? (
-            <p>Loading interview history...</p>
-          ) : classicInterviews.length === 0 ? (
-            <p>No previous interviews found. Start your first interview!</p>
-          ) : (
-            <div className="history-list">
-              {classicInterviews.map((interview) => (
-                <div
-                  className="history-card"
-                  key={interview.interviewId}
-                >
-                  <h3>{interview.role}</h3>
-              
-                  <p>
-                    Experience: {interview.experience}
-                  </p>
-              
-                  <p>
-                    Difficulty: {interview.difficulty}
-                  </p>
-              
-                  <p>
-                    Total Questions: {interview.totalQuestions}
-                  </p>
-              
-                  <p>
-                    Date: {new Date(interview.startedAt).toLocaleDateString()}
-                  </p>
-              
-                  <span className={`history-status ${interview.status}`}>
-                    {interview.status}
-                  </span>
-                  <button
-                    className="secondary-button"
-                    onClick={() => fetchInterviewDetails(interview.interviewId)}
-                    disabled={loadingDetails}
-                  >
-                    View Details →
-                  </button>
-                </div>
-              ))}
-            </div>
+            <ClassicInterview {...classicState} />
           )}
-        </section>
 
-
-        {loadingDetails && (
-          <section className="evaluation-card">
-            <p>Loading interview details...</p>
-          </section>
-        )}
-        
-        {selectedInterview && (
-          <section className="interview-card">
-            <div className="section-heading">
-              <div>
-                <span className="step-label">INTERVIEW REPORT</span>
-                <h2>{selectedInterview.role}</h2>
-                <p>
-                  {selectedInterview.experience} · {selectedInterview.difficulty}
-                </p>
-              </div>
-        
-              <button
-                className="secondary-button"
-                onClick={() => setSelectedInterview(null)}
-              >
-                Close
-              </button>
-            </div>
-        
-            <p>
-              **Status:** {selectedInterview.status}
-            </p>
-        
-            <p>
-              **Total Questions:** {selectedInterview.questions?.length || 0}
-            </p>
-        
-            {selectedInterview.questions?.map((item, index) => (
-              <div className="question-box" key={index}>
-                <span>QUESTION {index + 1}</span>
-            
-                <h3>{item.question}</h3>
-            
-                <p><strong>Your Answer:</strong></p>
-                <p>{item.answer || "No answer submitted."}</p>
-            
-                <p><strong>AI Evaluation:</strong></p>
-                <pre className="evaluation-content">
-                  {typeof item.evaluation === "string"
-                    ? item.evaluation
-                    : JSON.stringify(item.evaluation, null, 2)}
-                </pre>
-              </div>
-            ))}
-          </section>
-        )}
-
-
-
-        <section className="setup-card">
-          <div className="section-heading">
-            <div>
-              <span className="step-label">STEP 01</span>
-              <h2>Configure your interview</h2>
-              <p>Choose your interview preferences to get started.</p>
-            </div>
-
-            <div className="heading-icon">⚙</div>
-          </div>
-
-          <div className="form-grid">
-            <label>
-              Job Role
-              <input
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                placeholder="e.g. Python Developer"
-              />
-            </label>
-
-            <label>
-              Experience
-              <select
-                value={experience}
-                onChange={(e) => setExperience(e.target.value)}
-              >
-                <option>Fresher</option>
-                <option>0-1 Years</option>
-                <option>1-3 Years</option>
-                <option>3-5 Years</option>
-                <option>5+ Years</option>
-              </select>
-            </label>
-
-            <label>
-              Difficulty
-              <select
-                value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value)}
-              >
-                <option>Easy</option>
-                <option>Medium</option>
-                <option>Hard</option>
-              </select>
-            </label>
-          </div>
-
-          <div className="resume-upload">
-            <label>
-              Upload Your Resume (PDF / DOCX)
-              <input
-                type="file"
-                accept=".pdf,.docx"
-                onChange={handleFileChange}
-              />
-            </label>
-
-            {resumeFile && (
-              <p className="resume-file-name">
-                Selected: {resumeFile.name}
-              </p>
-            )}
-
-            <button
-              className="secondary-button"
-              onClick={handleResumeUpload}
-              disabled={!resumeFile || loadingResume}
-            >
-              {loadingResume ? "Analyzing Resume..." : "Upload & Analyze Resume"}
-            </button>
-
-            {resumeStatus && (
-              <p className="resume-success">{resumeStatus}</p>
-            )}
-          </div>
-
-          <button
-            className="primary-button"
-            onClick={generateQuestion}
-            disabled={
-              loadingQuestion ||
-              loadingResume ||
-              !role.trim() ||
-              !resumeAnalysis
-            }
-          >
-            {loadingQuestion
-              ? "Generating question..."
-              : "Generate Interview Question"}
-
-            {!loadingQuestion && <span>→</span>}
-          </button>
-        </section>
-
-        {error && <div className="error-message">{error}</div>}
-
-        {question && (
-          <section className="interview-card">
-            <div className="section-heading">
-              <div>
-                <span className="step-label">STEP 02</span>
-                <h2>Your interview question</h2>
-                <p>Read carefully and write your answer below.</p>
-              </div>
-
-              <span className="question-tag">{difficulty}</span>
-            </div>
-
-            <div className="question-box">
-              <span>AI INTERVIEWER</span>
-              <h3>{question}</h3>
-            </div>
-
-            <div className="answer-heading">
-              <div>
-                <span className="step-label">STEP 03</span>
-                <h2>Submit your answer</h2>
-              </div>
-            </div>
-
-            <div className="form-grid answer-options">
-              <label>
-                Answer Category
-                <select
-                  value={answerType}
-                  onChange={(e) => setAnswerType(e.target.value)}
-                >
-                  <option value="technical">Technical</option>
-                  <option value="coding">Coding</option>
-                  <option value="hr">HR / Behavioral</option>
-                </select>
-              </label>
-
-              {answerType === "coding" && (
-                <label>
-                  Programming Language
-                  <select
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value)}
-                  >
-                    <option>Python</option>
-                    <option>Java</option>
-                    <option>JavaScript</option>
-                    <option>C++</option>
-                  </select>
-                </label>
-              )}
-            </div>
-            <div className="voice-controls">
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={startListening}
-                disabled={!voiceSupport.speechRecognition || isListening}
-              >
-                🎤 {isListening ? "Listening..." : "Start Speaking"}
-              </button>
-                        
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={stopListening}
-                disabled={!isListening}
-              >
-                Stop Recording
-              </button>
-            </div>
-            <label className="answer-label">
-              Your Answer
-              <textarea
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
-                placeholder="Type your answer here..."
-                rows={7}
-              />
-            </label>
-
-            
-            <div className="action-row">
-              <button
-                className="primary-button"
-                onClick={evaluateAnswer}
-                disabled={loadingEvaluation || !answer.trim() || !!evaluation}
-              >
-                {loadingEvaluation
-                  ? "Evaluating..."
-                  : "Evaluate My Answer"}
-
-                {!loadingEvaluation && <span>→</span>}
-              </button>
-                
-              <button className="secondary-button" onClick={nextQuestion}>
-                New Question
-              </button>
-                
-              <button
-                className="secondary-button"
-                onClick={finishInterview}
-                disabled={!interviewId || loadingEvaluation || loadingQuestion}
-              >
-                Finish Interview
-              </button>
-            </div>
-
-          </section>
-        )}
-
-        {evaluation && (
-          <section className="evaluation-card">
-            <div className="section-heading">
-              <div>
-                <span className="step-label">STEP 04</span>
-                <h2>Your AI evaluation</h2>
-                <p>Review your performance and identify areas to improve.</p>
-              </div>
-
-              <div className="result-icon">✓</div>
-            </div>
-
-            <pre className="evaluation-content">{evaluation}</pre>
-
-            <button className="secondary-button" onClick={nextQuestion}>
-              Practice Another Question
-            </button>
-          </section>
-        )}
-
-        <footer>
-          <p>InterviewArena AI · Practice. Improve. Succeed.</p>
-        </footer>
-      </main>
-      )}
+          <ReportPanel
+            loading={loadingDetails}
+            interview={selectedInterview}
+            onClose={() => setSelectedInterview(null)}
+          />
+        </main>
+      </div>
     </div>
   );
 }

@@ -10,6 +10,7 @@ from fastapi import (
 from pydantic import BaseModel
 from typing import Literal
 from agents.resume_analyzer import analyze_resume as analyze_resume_with_ai
+from agents.technical_evaluator import evaluate_voice_interview
 from services.interview_controller import (
     get_interview_question,
     evaluate_interview_answer
@@ -41,7 +42,7 @@ class QuestionRequest(BaseModel):
 
 
 class EvaluationRequest(BaseModel):
-    answer_type: Literal["technical", "coding", "hr"]
+    answer_type: Literal["technical", "coding", "hr", "voice"]
     question: str
     answer: str
     role: str = "Software Developer"
@@ -173,6 +174,23 @@ def evaluate_answer(data: EvaluationRequest):
             detail=str(error)
         )
 
+
+
+class VoiceEvaluationRequest(BaseModel):
+    role: str = "Software Developer"
+    transcript: str
+
+
+@app.post("/voice/evaluate")
+def evaluate_complete_voice_interview(data: VoiceEvaluationRequest):
+    if not data.transcript.strip():
+        raise HTTPException(status_code=400, detail="Interview transcript is required.")
+    try:
+        result = evaluate_voice_interview(data.transcript, data.role)
+        return {"status": "success", "evaluation": result}
+    except Exception as error:
+        print("Voice Evaluation Error:", repr(error))
+        raise HTTPException(status_code=500, detail="Unable to evaluate voice interview.")
 
 
 @app.websocket("/ws/voice-interview")
